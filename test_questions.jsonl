@@ -1,0 +1,70 @@
+{"query":"上海科技大学一共有几个院所？","gt_answer":"17个院所。"}
+{"query":"上海科技大学位于哪个区域？","gt_answer":"上海市浦东新区张江高科技园区。"}
+{"query":"上海科技大学是哪两家单位共同举办和建设的？","gt_answer":"上海市人民政府与中国科学院。"}
+{"query":"上海科技大学于哪一年获批筹建？","gt_answer":"2012年。"}
+{"query":"上海科技大学的办学定位是什么？","gt_answer":"小规模、高水平、国际化的研究型创新大学。"}
+{"query":"信息科学与技术学院的英文简称是什么？","gt_answer":"SIST。"}
+{"query":"信息学院主要覆盖哪些学科方向？","gt_answer":"电子科学与技术、计算机科学与技术、信息与通信工程等。"}
+{"query":"信息学院目前有多少名 faculty？","gt_answer":"约100余名教师。"}
+{"query":"信息学院研究生培养的基本学制是多少年？","gt_answer":"3年。"}
+{"query":"信息学院专业型硕士采用什么培养模式？","gt_answer":"校内导师与企业导师联合培养。"}
+{"query":"上海科技大学校园占地面积约多少亩？","gt_answer":"约900亩。"}
+{"query":"上海科技大学总建筑面积约多少平方米？","gt_answer":"约70万平方米。"}
+{"query":"截至2025年上海科技大学有多少在籍学生？","gt_answer":"约6450人。"}
+{"query":"截至2025年上海科技大学有多少本科生？","gt_answer":"约1977人。"}
+{"query":"截至2025年上海科技大学有多少博士研究生？","gt_answer":"约1361人。"}
+{"query":"计算机科学与技术硕士最低需要修多少学分？","gt_answer":"不少于33学分。"}
+{"query":"计算机科学与技术硕士课程学分最低要求是多少？","gt_answer":"不少于32学分。"}
+{"query":"计算机科学与技术硕士公共课最低学分是多少？","gt_answer":"8学分。"}
+{"query":"计算机科学与技术硕士思政课最低学分是多少？","gt_answer":"3学分。"}
+{"query":"计算机科学与技术硕士英语课最低学分是多少？","gt_answer":"5学分。"}
+{"query":"计算机科学与技术硕士专业课最低学分是多少？","gt_answer":"24学分。"}
+{"query":"计算机科学与技术硕士培养环节最低学分是多少？","gt_answer":"1学分。"}
+{"query":"计算机科学与技术硕士最长学制是多少年？","gt_answer":"4年。"}
+{"query":"计算机科学与技术硕士基本学制是多少年？","gt_answer":"3年。"}
+{"query":"计算机科学与技术硕士有哪些特色研究方向？","gt_answer":"计算机视觉与人工智能、数据科学与软件理论、智能网络与边缘计算。"}
+{"query":"计算机科学与技术直博生最低总学分要求是多少？","gt_answer":"42学分。"}
+{"query":"计算机科学与技术直博生课程学分最低要求是多少？","gt_answer":"40学分。"}
+{"query":"计算机科学与技术直博生培养环节最低学分是多少？","gt_answer":"2学分。"}
+{"query":"信息学院专业型硕士导师制度是什么？","gt_answer":"学业导师和企业导师双导师制度。"}
+{"query":"专业型硕士第二和第三学年主要在哪里完成培养？","gt_answer":"企业或研发中心。"}
+{"query":"CS100课程名称是什么？","gt_answer":"计算机编程。"}
+{"query":"2025年秋季CS100由谁授课？","gt_answer":"曹迎。"}
+{"query":"CS101A课程名称是什么？","gt_answer":"数据结构(H)。"}
+{"query":"2025年秋季数据结构(H)由谁授课？","gt_answer":"赵登吉。"}
+{"query":"CS121课程名称是什么？","gt_answer":"并行计算。"}
+{"query":"并行计算课程由谁授课？","gt_answer":"范睿。"}
+{"query":"CS130课程名称是什么？","gt_answer":"操作系统I。"}
+{"query":"操作系统I课程由谁授课？","gt_answer":"殷树。"}
+{"query":"CS150A课程名称是什么？","gt_answer":"数据库。"}
+{"query":"数据库课程由谁授课？","gt_answer":"郝卿颖。"}
+{"query":"CS151课程名称是什么？","gt_answer":"计算机安全I。"}
+{"query":"计算机安全I课程由谁授课？","gt_answer":"陈宇奇。"}
+{"query":"CS160课程名称是什么？","gt_answer":"人机交互。"}
+{"query":"人机交互课程由谁授课？","gt_answer":"李权。"}
+{"query":"2025年课程库中共有多少个不同课程代码？","gt_answer":"264个。"}
+{"query":"信息学院Professor类别教师有多少人？","gt_answer":"3人。"}
+{"query":"信息学院Associate Professor类别教师有多少人？","gt_answer":"5人。"}
+{"query":"信息学院Assistant Professor类别教师有多少人？","gt_answer":"4人。"}
+{"query":"信息学院Instructor类别教师有多少人？","gt_answer":"89人。"}
+{"query":"信息学院faculty记录总数是多少？","gt_answer":"103条。"}
+{"query":"信息学院教师中具有英文姓名记录的有多少人？","gt_answer":"66人。"}
+{"query":"信息学院教师中具有邮箱记录的有多少人？","gt_answer":"12人。"}
+{"query":"信息学院课程数据中共有多少门课程记录？","gt_answer":"2110条。"}
+{"query":"课程数据中包含教师信息的课程记录有多少条？","gt_answer":"1459条。"}
+{"query":"课程数据中出现过多少种不同教师姓名？","gt_answer":"315种。"}
+{"query":"NICE的全称是什么？","gt_answer":"Network Intelligence Center。"}
+{"query":"SSC的全称是什么？","gt_answer":"Systems & Security Center。"}
+{"query":"PMICC属于什么类型机构？","gt_answer":"Research Lab。"}
+{"query":"Visual and Data Intelligence Center属于什么类型机构？","gt_answer":"Research Lab。"}
+{"query":"信息学院设施库中共有多少条设施记录？","gt_answer":"42条。"}
+{"query":"上海科技大学与Megvii联合建立了什么实验室？","gt_answer":"ShanghaiTech University-Megvii Technology Limited Joint Laboratory。"}
+{"query":"信息学院是否设有与芒果TV合作的联合实验室？","gt_answer":"是。"}
+{"query":"SMIRC包含哪个实验平台？","gt_answer":"Biomedical Signal Processing and Instrumentation（BMSI）。"}
+{"query":"计算机科学与技术硕士总学分要求是多少，其中专业课至少多少学分？","gt_answer":"总学分不少于33学分，其中专业课不少于24学分。"}
+{"query":"CS150A是什么课程，由谁授课？","gt_answer":"数据库课程，由郝卿颖授课。"}
+{"query":"CS130课程学分和任课教师分别是什么？","gt_answer":"4学分，任课教师为殷树。"}
+{"query":"信息学院专业型硕士和学术型硕士在导师安排上有什么区别？","gt_answer":"专业型硕士采用校内导师与企业导师双导师制，学术型硕士由学院导师指导。"}
+{"query":"计算机科学与技术硕士培养方案中的三个特色方向是什么？","gt_answer":"计算机视觉与人工智能、数据科学与软件理论、智能网络与边缘计算。"}
+{"query":"上海科技大学由哪些单位共建，目前位于哪里？","gt_answer":"由上海市人民政府和中国科学院共建，位于上海浦东张江高科技园区。"}
+{"query":"如果学生想研究人工智能方向，计算机科学与技术硕士培养方案中对应哪些研究方向？","gt_answer":"计算机视觉与人工智能、数据科学与软件理论等方向。"}
