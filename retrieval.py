@@ -26,8 +26,8 @@ from dataclasses import dataclass
 # ═══════════════════════════════════════════════════════════════
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
-FINAL_CHUNKS = os.path.join(PROJECT_ROOT, "sist_data", "sist", "jsonl", "final_chunks.jsonl")
-INDEX_ROOT = os.path.join(PROJECT_ROOT, "sist_data", "sist", "index")
+FINAL_CHUNKS = os.path.join(PROJECT_ROOT, "knowledge_base", "chunks.jsonl")
+INDEX_ROOT = os.path.join(PROJECT_ROOT, "knowledge_base", "index")
 os.makedirs(INDEX_ROOT, exist_ok=True)
 
 BATCH_SIZE = 64  # GPU-friendly: H20 has 96GB VRAM, use larger batches
@@ -184,6 +184,8 @@ class Hit:
     title: str
     url: str
     score: float
+    category: str = ""
+    document_id: int = 0
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -244,21 +246,30 @@ class VectorStore:
                     self.meta.append(json.loads(line))
         print(f"  loaded: {self.index.ntotal:,} vectors, {len(self.meta):,} meta")
 
-    # ---- search ----------------------------------------------------------
+    # ---- search (with dedup: skip same document_id) ------------------
     def search(self, query_emb: np.ndarray, top_k: int = 5) -> list[Hit]:
         if self.index is None:
             raise RuntimeError("Index not built/loaded")
-        scores, ids = self.index.search(query_emb.reshape(1, -1), top_k)
+        scores, ids = self.index.search(query_emb.reshape(1, -1), top_k * 2)
         hits = []
+        seen_docs = set()
         for s, i in zip(scores[0], ids[0]):
             if i < 0 or i >= len(self.meta):
                 continue
             m = self.meta[i]
+            doc_id = m.get("document_id", 0)
+            if doc_id in seen_docs:
+                continue
+            seen_docs.add(doc_id)
             hits.append(Hit(
                 chunk_id=m["id"], text=m["text"],
                 title=m.get("title", ""), url=m.get("url", ""),
                 score=float(s),
+                category=m.get("category", ""),
+                document_id=doc_id,
             ))
+            if len(hits) >= top_k:
+                break
         return hits
 
 

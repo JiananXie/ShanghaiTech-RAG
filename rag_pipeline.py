@@ -9,7 +9,7 @@ Quick start:
     python3 retriever_service.py &
 
     # 2. Start LLM
-    LLM_MODEL=qwen25-7b python3 llm_service.py &
+    LLM_MODEL=qwen2.5-7b python3 llm_service.py &
 
     # 3. Use RAG pipeline
     python rag_pipeline.py ask "上海科技大学有几个学院？"

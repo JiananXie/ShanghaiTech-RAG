@@ -43,23 +43,41 @@ def build_chunks(text: str, doc_id: int, title: str, url: str, category: str) ->
 def clean_html_to_text(html_bytes: bytes) -> str:
     """Extract clean plain text from raw HTML bytes.  No Markdown, no nav noise."""
     # Pass 1: trafilatura (handles encoding detection from bytes)
-    text = trafilatura.extract(
-        html_bytes, output_format="txt",
-        include_links=False, include_images=False,
-    )
-    if text and len(text.strip()) >= 50:
-        return _post_clean(text)
+    try:
+        text = trafilatura.extract(
+            html_bytes, output_format="txt",
+            include_links=False, include_images=False,
+        )
+        if text and len(text.strip()) >= 50:
+            return _post_clean(text)
+    except Exception:
+        pass
 
-    # Pass 2: BeautifulSoup fallback
-    soup = BeautifulSoup(html_bytes, "html.parser")
-    for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript"]):
-        tag.decompose()
-    for tag in soup.find_all(class_=lambda c: c and any(
-        kw in str(c).lower() for kw in ("icon", "fa-", "iconfont")
-    )):
-        tag.decompose()
-    text = soup.get_text(separator="\n", strip=True)
-    return _post_clean(text)
+    # Pass 2: BeautifulSoup fallback (with encoding robustness)
+    try:
+        # Try common encodings if bytes look garbled
+        html_str = None
+        for enc in ["utf-8", "gb2312", "gbk", "gb18030", "latin-1"]:
+            try:
+                html_str = html_bytes.decode(enc)
+                if any("\u4e00" <= c <= "\u9fff" for c in html_str[:2000]):
+                    break  # found Chinese chars → correct encoding
+            except (UnicodeDecodeError, ValueError):
+                continue
+        if html_str is None:
+            html_str = html_bytes.decode("utf-8", errors="replace")
+
+        soup = BeautifulSoup(html_str, "html.parser")
+        for tag in soup(["script", "style", "nav", "header", "footer", "aside", "noscript"]):
+            tag.decompose()
+        for tag in soup.find_all(class_=lambda c: c and any(
+            kw in str(c).lower() for kw in ("icon", "fa-", "iconfont")
+        )):
+            tag.decompose()
+        text = soup.get_text(separator="\n", strip=True)
+        return _post_clean(text)
+    except Exception:
+        return ""
 
 
 def _post_clean(text: str) -> str:

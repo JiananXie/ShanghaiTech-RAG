@@ -104,43 +104,60 @@ _NOISE_PATS = [
 
 
 def filter_noise(chunks: list[dict]) -> list[dict]:
-    """Remove boilerplate lines (navigation menus) from chunks."""
-    # Build per-domain noise vocabulary (lines appearing in >30% of chunks)
-    domain_freq: dict[str, Counter] = {}
-    domain_count: dict[str, int] = {}
+    """Remove boilerplate lines (navigation menus) from chunks.
+
+    Strategy:
+    - For domains with MANY chunks (e.g. faculty.sist with 370K+), use
+      frequency analysis: lines appearing in >50% of chunks are noise.
+    - For domains with FEW chunks (< 50, e.g. spst, slst, main site),
+      skip frequency analysis — trafilatura already cleaned them.
+    - Always apply regex-based noise patterns (copyright lines, etc.).
+    """
+    # Split chunks into "large" vs "small" domains
+    domain_chunks: dict[str, list[dict]] = {}
     for c in chunks:
         dom = _domain_key(c.get("url", ""))
-        domain_count[dom] = domain_count.get(dom, 0) + 1
-        freq = domain_freq.setdefault(dom, Counter())
-        seen = {l.strip() for l in c["text"].split("\n") if len(l.strip()) > 2}
-        for line in seen:
-            freq[line] += 1
-
-    domain_noise = {
-        dom: {l for l, cnt in freq.items() if cnt >= max(2, int(domain_count.get(dom, 1) * 0.30))}
-        for dom, freq in domain_freq.items()
-    }
-
-    def _is_noise(line: str, dom: str) -> bool:
-        line = line.strip()
-        if len(line) <= 2:
-            return True
-        if line in domain_noise.get(dom, set()):
-            return True
-        return any(p.match(line) for p in _NOISE_PATS)
+        domain_chunks.setdefault(dom, []).append(c)
 
     cleaned = []
-    for c in chunks:
-        dom = _domain_key(c.get("url", ""))
-        lines = [l for l in c["text"].split("\n") if not _is_noise(l, dom)]
-        deduped = []
-        for l in lines:
-            if not deduped or l.strip() != deduped[-1].strip():
-                deduped.append(l)
-        if deduped:
-            new_text = "\n".join(deduped).strip()
-            if len(new_text) >= 10:
-                c["text"] = new_text
-                c["char_count"] = len(new_text)
-                cleaned.append(c)
+
+    for dom, dom_chunks in domain_chunks.items():
+        n = len(dom_chunks)
+
+        if n >= 50:
+            # Large domain: frequency-based noise detection
+            freq: Counter = Counter()
+            for c in dom_chunks:
+                seen = {l.strip() for l in c["text"].split("\n") if len(l.strip()) > 2}
+                for line in seen:
+                    freq[line] += 1
+            # Line is noise if it appears in >50% of chunks in this domain
+            noise_set = {l for l, cnt in freq.items() if cnt >= max(2, int(n * 0.50))}
+        else:
+            # Small domain (university pages, sister colleges):
+            # trafilatura already extracted clean content — only apply regex patterns
+            noise_set = set()
+
+        for c in dom_chunks:
+            lines = c["text"].split("\n")
+            kept = []
+            for line in lines:
+                s = line.strip()
+                if len(s) <= 2:
+                    continue
+                if s in noise_set:
+                    continue
+                if any(p.match(s) for p in _NOISE_PATS):
+                    continue
+                # Dedup consecutive identical lines
+                if kept and s == kept[-1]:
+                    continue
+                kept.append(s)
+            if kept:
+                new_text = "\n".join(kept).strip()
+                if len(new_text) >= 10:
+                    c["text"] = new_text
+                    c["char_count"] = len(new_text)
+                    cleaned.append(c)
+
     return cleaned

@@ -1,31 +1,31 @@
 """
-rag_pipeline.py — Main RAG orchestrator.
+evaluate.py ── RAG 评测（推理/裁判分离，true batch）
 
-Composes the retriever API and LLM API into a full RAG pipeline.
-Designed for both evaluation (batch) and web UI (single query) use.
+Phase 1: python evaluate.py infer <test.jsonl>   并发推理，保存 answers
+Phase 2: python evaluate.py judge <answers.jsonl>  并发裁判，输出 stats
 """
-import sys, os, json
-from dataclasses import dataclass
-from typing import Optional
+import sys, os, json, asyncio
 import httpx
 
-# ═══════════════════════════════════════════════════════════════
-# Config
-# ═══════════════════════════════════════════════════════════════
-
 RETRIEVER_URL = os.environ.get("RETRIEVER_URL", "http://localhost:8100")
+RERANKER_URL = os.environ.get("RERANKER_URL", "http://localhost:8300")
 LLM_URL = os.environ.get("LLM_URL", "http://localhost:8200/v1")
-LLM_MODEL_NAME = os.environ.get("LLM_MODEL", "qwen")
+LOCAL_LLM_MODEL = os.environ.get("LLM_MODEL", "qwen3-8b")
+EMBED_MODEL = os.environ.get("EMBED_MODEL", "qwen3-0.6B-embedding")
+TOP_K = int(os.environ.get("TOP_K", "5"))              # 最终喂给 LLM 的文档数
+RETRIEVAL_K = int(os.environ.get("RETRIEVAL_K", str(TOP_K * 10)))  # 检索器召回数 = TOP_K × 10（可覆盖）
+BATCH_SIZE = int(os.environ.get("BATCH_SIZE", "50"))
+SUPPORTS_THINK = "qwen3" in LOCAL_LLM_MODEL
+RESULTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", LOCAL_LLM_MODEL)
 
-# 采用最新统一优化的 Prompt
+NO_RAG_PROMPT = "你是上科大助手，请回答问题：\n{question}"
+
 RAG_PROMPT = """你是一个上海科技大学（ShanghaiTech）的智能问答助手。请根据以下提供的参考资料回答用户问题。
 
 要求：
 1. 只根据参考资料中的信息回答，不要编造。
-2. 如果参考资料不足以回答，请诚实说明"参考资料中未找到相关信息"。
-3. 回答要简洁准确，引用来源时标注【来源 X】。
-4. 如果涉及数字、日期、名称，务必与参考资料一致。
-5. 如果参考资料中列出了多个项目（如学院、课程等），请帮用户总结并清点数量。
+2. 回答要简洁准确，引用来源时标注【来源 X】。
+3. 如果涉及数字、日期、名称，务必与参考资料一致。
 
 ---
 参考资料：
@@ -36,164 +36,338 @@ RAG_PROMPT = """你是一个上海科技大学（ShanghaiTech）的智能问答�
 
 请回答："""
 
+# ── Util ──────────────────────────────────────────────────────────
 
-# ═══════════════════════════════════════════════════════════════
-# RAG Pipeline
-# ═══════════════════════════════════════════════════════════════
-
-class RAGPipeline:
-    """Composes retriever + LLM into a full RAG system via HTTP APIs."""
-
-    def __init__(
-        self,
-        retriever_url: str = RETRIEVER_URL,
-        llm_url: str = LLM_URL,
-        llm_model: str = LLM_MODEL_NAME,
-        timeout: float = 120.0,
-    ):
-        self.retriever_url = retriever_url.rstrip("/")
-        self.llm_url = llm_url.rstrip("/")
-        self.llm_model = llm_model
-        self.client = httpx.Client(timeout=timeout)
-
-    # ── retrieval ──────────────────────────────────────────────
-    def retrieve(self, query: str, top_k: int = 5) -> list[dict]:
-        """Call retriever API, return hits."""
-        r = self.client.post(
-            f"{self.retriever_url}/search",
-            json={"query": query, "top_k": top_k},
-        )
+async def retrieve_docs_async(client, query, top_k=5):
+    try:
+        r = await client.post(f"{RETRIEVER_URL}/search",
+                              json={"query": query, "top_k": top_k}, timeout=30)
         r.raise_for_status()
-        return r.json()["hits"]
+        return r.json().get("hits", [])
+    except:
+        return []
 
-    # ── generation ─────────────────────────────────────────────
-    def generate(self, prompt: str, max_tokens: int = 512) -> str:
-        """Call LLM API (OpenAI-compatible, vLLM or any OAI server)."""
-        r = self.client.post(
-            f"{self.llm_url}/chat/completions",
-            json={
-                "model": self.llm_model,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": max_tokens,
-                "temperature": 0.1,
-            },
-        )
+def format_context(hits):
+    parts = []
+    for i, h in enumerate(hits, 1):
+        text = h.get('text', '')
+        parts.append(f"【来源 {i}】{h.get('title','')}\nURL: {h.get('url','')}\n内容:\n{text}")
+    return "\n\n---\n\n".join(parts)
+
+async def ask_llm_async(client, prompt, think=False, max_tokens=1024):
+    # Qwen3-8B 官方推荐采样参数
+    if think and SUPPORTS_THINK:
+        body = {"model": LOCAL_LLM_MODEL, "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_tokens, "temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
+                "extra_body": {"chat_template_kwargs": {"enable_thinking": True}}}
+    else:
+        body = {"model": LOCAL_LLM_MODEL, "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": max_tokens, "temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0}
+    try:
+        r = await client.post(f"{LLM_URL}/chat/completions", json=body, timeout=180)
         r.raise_for_status()
-        # 处理可能的返回值异常
-        resp_data = r.json()
-        if "choices" in resp_data:
-            return resp_data["choices"][0]["message"]["content"].strip()
-        else:
-            return f"API Error: {resp_data.get('message', 'Unknown error')}"
+        content = r.json()["choices"][0]["message"].get("content")
+        return content.strip() if content else "ERROR: empty response"
+    except Exception as e:
+        return f"ERROR: {e}"
 
-    # ── build context ──────────────────────────────────────────
-    def format_context(self, hits: list[dict]) -> str:
-        parts = []
-        seen_titles = set()
-        count = 1
-        for h in hits:
-            # 统一为【来源 X】格式
-            parts.append(
-                f"【来源 {count}】{h['title']}\n"
-                f"URL: {h['url']}\n"
-                f"内容:\n{h['text']}"
-            )
-            count += 1
-        return "\n\n---\n\n".join(parts)
+async def check_reranker(client):
+    """检测 reranker 是否可用（每次检测，不缓存）"""
+    try:
+        r = await client.get(f"{RERANKER_URL}/health", timeout=20)
+        return r.status_code == 200
+    except:
+        return False
 
-    # ── RAG ask ────────────────────────────────────────────────
-    def ask(self, question: str, top_k: int = 3) -> dict:
-        """Full RAG: retrieve → build prompt → generate → return answer + sources."""
-        hits = self.retrieve(question, top_k=top_k)
-        context = self.format_context(hits)
-        prompt = RAG_PROMPT.format(context=context, question=question)
-        answer = self.generate(prompt)
-        return {
-            "question": question,
-            "answer": answer,
-            "sources": [
-                {"title": h["title"], "url": h["url"], "score": h["score"]}
-                for h in hits
-            ],
-        }
-
-    # ── No RAG ask (For baseline evaluation) ───────────────────
-    def ask_no_rag(self, question: str, max_tokens: int = 512) -> str:
-        """纯 LLM 回答（Before Optimization），不携带任何检索上下文。"""
-        prompt = f"你是一个上海科技大学的智能问答助手。请回答用户问题：\n\n用户问题：{question}\n\n请回答："
-        return self.generate(prompt, max_tokens)
-
-    def close(self):
-        self.client.close()
+async def rerank_docs_async(client, query, hits):
+    """将检索结果送 reranker 重排，返回 reranked top-K"""
+    docs = [{"text": h.get("text", ""), "title": h.get("title", ""),
+             "url": h.get("url", ""), "score": h.get("score", 0)} for h in hits]
+    try:
+        r = await client.post(f"{RERANKER_URL}/rerank",
+                              json={"query": query, "documents": docs, "top_k": TOP_K}, timeout=600)
+        r.raise_for_status()
+        return r.json().get("hits", [])
+    except:
+        return hits[:TOP_K]  # fallback: no reranking
 
 
 # ═══════════════════════════════════════════════════════════════
-# CLI
+# Phase 1: 真正批量并发推理
 # ═══════════════════════════════════════════════════════════════
+
+async def _infer_batch(items, out_f, sem):
+    """并发推理一批题目：先批量检索 → 可选重排 → 批量 LLM 调用"""
+    async with sem:
+        limits = httpx.Limits(max_connections=200, max_keepalive_connections=100)
+        async with httpx.AsyncClient(http2=True, limits=limits, timeout=180) as client:
+            # Step 1: 批量检索
+            # 有 reranker → 多召回一些给重排器筛选；无 reranker → 直接取 TOP_K
+            use_reranker = await check_reranker(client)
+            fetch_k = RETRIEVAL_K if use_reranker else TOP_K
+            retrieve_tasks = [retrieve_docs_async(client, it["query"], fetch_k) for it in items]
+            all_hits_raw = await asyncio.gather(*retrieve_tasks)
+            print(f"  检索完成 ({len(all_hits_raw)} 题, top_{fetch_k})" + (" (给 reranker 筛选)" if use_reranker else ""))
+
+            # Step 1.5: 重排（如有）
+            all_reranked = []
+            if use_reranker:
+                rerank_tasks = [rerank_docs_async(client, it["query"], hits)
+                                for it, hits in zip(items, all_hits_raw)]
+                all_reranked = await asyncio.gather(*rerank_tasks)
+                print(f"  重排完成 → 保留 top_{TOP_K}")
+
+            # RAG 基线始终只用 TOP_K 条，保证和 reranker 公平对比
+            all_hits = [h[:TOP_K] for h in all_hits_raw]
+
+            # 验证：打印第 1 题两个路径的文档标题，确保无交叉
+            if use_reranker and items:
+                rag_titles = [h.get("title","")[:30] for h in all_hits[0]]
+                rr_titles = [h.get("title","")[:30] for h in all_reranked[0]]
+                same = set(rag_titles) == set(rr_titles)
+                print(f"  [验证] RAG来源: {rag_titles}")
+                print(f"  [验证] Rerank来源: {rr_titles}  (文档集{'相同' if same else '不同'}, 排序不同)")
+
+            # Step 2: 构建所有 prompts
+            all_no_rag = [NO_RAG_PROMPT.format(question=it["query"]) for it in items]
+            all_rag = [RAG_PROMPT.format(context=format_context(h), question=it["query"])
+                       for it, h in zip(items, all_hits)]
+            all_rag_rerank = [RAG_PROMPT.format(context=format_context(r), question=it["query"])
+                              for it, r in zip(items, all_reranked)] if use_reranker else []
+
+            # Step 3: 并发 LLM 推理 —— 所有请求同时发出！
+            llm_tasks = []
+            for p in all_no_rag:
+                llm_tasks.append(ask_llm_async(client, p, think=False))
+            for p in all_rag:
+                llm_tasks.append(ask_llm_async(client, p, think=False, max_tokens=2048))
+            if use_reranker:
+                for p in all_rag_rerank:
+                    llm_tasks.append(ask_llm_async(client, p, think=False, max_tokens=2048))
+            if SUPPORTS_THINK:
+                for p in all_no_rag:
+                    llm_tasks.append(ask_llm_async(client, p, think=True))
+                for p in all_rag:
+                    llm_tasks.append(ask_llm_async(client, p, think=True, max_tokens=2048))
+                if use_reranker:
+                    for p in all_rag_rerank:
+                        llm_tasks.append(ask_llm_async(client, p, think=True, max_tokens=2048))
+
+            results = await asyncio.gather(*llm_tasks)
+            extra = " +rerank" if use_reranker else ""
+            print(f"  LLM 完成 ({len(results)} 个回答{extra})")
+
+            # Step 4: 拆解结果
+            n = len(items)
+            idx = 0
+            no_rag_answers = results[idx:idx+n]; idx += n
+            rag_answers = results[idx:idx+n]; idx += n
+            rag_rerank_answers = results[idx:idx+n] if use_reranker else [None]*n; idx += n if use_reranker else 0
+            no_rag_think = results[idx:idx+n] if SUPPORTS_THINK else [None]*n; idx += n if SUPPORTS_THINK else 0
+            rag_think = results[idx:idx+n] if SUPPORTS_THINK else [None]*n; idx += n if SUPPORTS_THINK else 0
+            rag_rerank_think = results[idx:idx+n] if (SUPPORTS_THINK and use_reranker) else [None]*n
+
+            # Step 5: 写入
+            for i, it in enumerate(items):
+                hits = all_hits[i]
+                entry = {
+                    "category": it.get("category", "?"),
+                    "query": it["query"],
+                    "gt_answer": it.get("gt_answer", ""),
+                    "gt_url": it.get("gt_url", ""),
+                    "retrieved": [{"rank": j+1, "title": h.get("title",""), "url": h.get("url",""),
+                                   "score": h.get("score",0), "text": h.get("text","")}
+                                  for j, h in enumerate(hits)],
+                    "answer_no_rag": no_rag_answers[i],
+                    "answer_rag": rag_answers[i],
+                    "answer_no_rag_think": no_rag_think[i],
+                    "answer_rag_think": rag_think[i],
+                }
+                if use_reranker:
+                    entry["retrieved_rerank"] = [{"rank": j+1, "title": h.get("title",""), "url": h.get("url",""),
+                                                  "rerank_score": h.get("rerank_score",0), "text": h.get("text","")}
+                                                 for j, h in enumerate(all_reranked[i])]
+                    entry["answer_rag_rerank"] = rag_rerank_answers[i]
+                    entry["answer_rag_rerank_think"] = rag_rerank_think[i]
+                out_f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            out_f.flush()
+            return n
+
+def cmd_infer(test_path):
+    test_set = [json.loads(l) for l in open(test_path) if l.strip()]
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+    out_path = os.path.join(RESULTS_DIR, f"answers_{EMBED_MODEL}_{TOP_K}.jsonl")
+    out_f = open(out_path, "w", encoding="utf-8")
+    print(f"🚀 并发推理 → {out_path}")
+    print(f"   {LOCAL_LLM_MODEL} | top_k={TOP_K} | embed={EMBED_MODEL} | {len(test_set)} 题")
+    print(f"   每批 {BATCH_SIZE} 题，共 {len(test_set)//BATCH_SIZE + 1} 批，每批内全部并发")
+
+    sem = asyncio.Semaphore(4)  # 最多 4 批同时处理
+    total = 0
+    for batch_start in range(0, len(test_set), BATCH_SIZE):
+        batch = test_set[batch_start:batch_start + BATCH_SIZE]
+        cats = set(it.get("category", "?") for it in batch)
+        print(f"\n[批次 {batch_start//BATCH_SIZE+1}] {batch_start+1}-{batch_start+len(batch)}/{len(test_set)} 分类: {cats}")
+
+        n = asyncio.run(_infer_batch(batch, out_f, sem))
+        total += n
+
+    out_f.close()
+    print(f"\n✅ 推理完成 → {out_path}  ({total} 题)")
+
+
+# ═══════════════════════════════════════════════════════════════
+# Phase 2: 并发裁判
+# ═══════════════════════════════════════════════════════════════
+
+async def _judge_batch(batch, judge_client):
+    """并发裁判一批：同时发送所有 judge 请求"""
+    def judge_one(query, gt, resp):
+        """同步函数，在线程池中运行"""
+        if not resp or "ERROR" in resp:
+            return "0"
+        prompt = f"""判断回答是否与标准答案语义一致。
+
+题目: {query}
+标准答案: {gt}
+系统回答: {resp}
+
+语义一致、核心事实吻合判 1，否则判 0。只输出数字。"""
+        try:
+            r = judge_client.responses.create(model="qwen3.6-flash", input=prompt)
+            ans = (r.output_text or "").strip()
+            return "1" if "1" in ans else "0"
+        except Exception as e:
+            print(f"  judge err: {e}")
+            return ""
+
+    # 收集所有需要裁判的 (query, gt, answer, field) 四元组
+    tasks = []
+    cols = [("answer_no_rag", "correct_no_rag"), ("answer_rag", "correct_rag")]
+    # 检测是否有 reranker 字段
+    has_rerank = any(a.get("answer_rag_rerank") for a in batch)
+    if has_rerank:
+        cols.append(("answer_rag_rerank", "correct_rag_rerank"))
+    if SUPPORTS_THINK:
+        cols += [("answer_no_rag_think", "correct_no_rag_think"),
+                 ("answer_rag_think", "correct_rag_think")]
+        if has_rerank:
+            cols.append(("answer_rag_rerank_think", "correct_rag_rerank_think"))
+
+    # 需要裁判 = 有回答但没打分
+    for a in batch:
+        for ans_f, score_f in cols:
+            if a.get(ans_f) and not a.get(score_f):
+                tasks.append((a, ans_f, score_f))
+
+    if not tasks:
+        return
+
+    # 并发发送所有 judge 请求（线程池跑同步阻塞 IO）
+    import concurrent.futures
+    loop = asyncio.get_event_loop()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(20, len(tasks))) as pool:
+        futures = [loop.run_in_executor(pool, judge_one, a["query"], a["gt_answer"], a[ans_f])
+                   for a, ans_f, score_f in tasks]
+        results = await asyncio.gather(*futures)
+
+    # 写回评分
+    for (a, ans_f, score_f), score in zip(tasks, results):
+        a[score_f] = score
+
+def cmd_judge(answers_path):
+    from openai import OpenAI
+    judge_client = OpenAI(api_key="",
+                          base_url="https://dashscope.aliyuncs.com/compatible-mode/v1")
+
+    answers = [json.loads(l) for l in open(answers_path) if l.strip()]
+    print(f"⚖️ 并发裁判 → {answers_path}")
+    print(f"   共 {len(answers)} 题")
+
+    async def run_all():
+        for batch_start in range(0, len(answers), BATCH_SIZE):
+            batch = answers[batch_start:batch_start + BATCH_SIZE]
+            cats = set(a.get("category", "?") for a in batch)
+            print(f"\r  [{batch_start+1}-{batch_start+len(batch)}/{len(answers)}] {cats}...", end="", flush=True)
+            await _judge_batch(batch, judge_client)
+        print()
+
+    asyncio.run(run_all())
+
+    # 统计
+    cols = [("answer_no_rag", "correct_no_rag"), ("answer_rag", "correct_rag")]
+    has_rerank = any(a.get("answer_rag_rerank") for a in answers)
+    if has_rerank:
+        cols.append(("answer_rag_rerank", "correct_rag_rerank"))
+    if SUPPORTS_THINK:
+        cols += [("answer_no_rag_think", "correct_no_rag_think"),
+                 ("answer_rag_think", "correct_rag_think")]
+        if has_rerank:
+            cols.append(("answer_rag_rerank_think", "correct_rag_rerank_think"))
+    tt = len(answers)
+
+    # 按类别分组
+    from collections import defaultdict
+    by_cat = defaultdict(list)
+    for a in answers:
+        by_cat[a.get("category", "?")].append(a)
+    cat_names = sorted(by_cat.keys())
+
+    def score_pct(items, field):
+        n = len(items)
+        if not n: return "N/A"
+        c = sum(1 for a in items if a.get(field) == "1")
+        return f"{c}/{n} ({c/n:.1%})"
+
+    # 写回每条 + 末尾追加统计摘要
+    out = answers_path.replace(".jsonl", "_judged.jsonl")
+    with open(out, "w", encoding="utf-8") as f:
+        for a in answers:
+            f.write(json.dumps(a, ensure_ascii=False) + "\n")
+
+        # 末尾写入统计摘要
+        summary = {"_type": "summary", "total": tt}
+        for _, score_field in cols:
+            summary[score_field] = score_pct(answers, score_field)
+        # 分类型统计
+        for cat in cat_names:
+            items = by_cat[cat]
+            cat_summary = {"count": len(items)}
+            for _, score_field in cols:
+                cat_summary[score_field] = score_pct(items, score_field)
+            summary[f"category_{cat}"] = cat_summary
+        f.write(json.dumps(summary, ensure_ascii=False) + "\n")
+
+    print(f"✅ 裁判完成 → {out}")
+
+    # 终端输出
+    print(f"\n📊 总计 {tt} 题")
+    for _, score_field in cols:
+        print(f"  {score_field}: {score_pct(answers, score_field)}")
+    for cat in cat_names:
+        items = by_cat[cat]
+        print(f"\n  ▸ {cat} ({len(items)} 题)")
+        for _, score_field in cols:
+            print(f"    {score_field}: {score_pct(items, score_field)}")
+
+# ═══════════════════════════════════════════════════════════════
+# Main
+# ═══════════════════════════════════════════════════════════════
+
+def main():
+    if len(sys.argv) < 2:
+        print("用法:")
+        print("  python evaluate.py infer <test.jsonl>    批量推理")
+        print("  python evaluate.py judge <answers.jsonl>  批量裁判")
+        sys.exit(1)
+    cmd = sys.argv[1]
+    path = sys.argv[2] if len(sys.argv) > 2 else "datasets/test.jsonl"
+    if cmd == "infer":
+        cmd_infer(path)
+    elif cmd == "judge":
+        cmd_judge(path)
+    else:
+        print(f"未知命令: {cmd}，请用 infer 或 judge")
 
 if __name__ == "__main__":
-    rag = RAGPipeline()
-
-    if len(sys.argv) >= 3 and sys.argv[1] == "ask":
-        question = " ".join(sys.argv[2:])
-        result = rag.ask(question)
-        print(f"\n📝 问题: {result['question']}")
-        print(f"💡 答案:\n{result['answer']}\n")
-        print("📚 来源:")
-        for s in result["sources"]:
-            print(f"  [{s['score']}] {s['title']} — {s['url']}")
-
-    elif len(sys.argv) >= 2 and sys.argv[1] == "eval":
-        import pandas as pd
-        
-        test_path = sys.argv[2] if len(sys.argv) > 2 else "test_questions.jsonl"
-        if not os.path.exists(test_path):
-            print(f"找不到测试集文件: {test_path}")
-            sys.exit(1)
-            
-        test_set = []
-        with open(test_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                if line.strip():
-                    test_set.append(json.loads(line))
-                    
-        print(f"🚀 开始评测 {len(test_set)} 个问题，正在对比 优化前(纯模型) 和 优化后(RAG)...")
-        
-        excel_data = []
-        for i, item in enumerate(test_set):
-            query = item["query"]
-            gt_answer = item.get("gt_answer", "")
-            print(f"[{i+1}/{len(test_set)}] 正在评估: {query[:40]}...")
-            
-            try:
-                # 1. 优化前（纯大模型）
-                resp_before = rag.ask_no_rag(query)
-                # 2. 优化后（RAG增强）
-                result_after = rag.ask(query)
-                resp_after = result_after["answer"]
-            except Exception as e:
-                resp_before = f"ERROR: {e}"
-                resp_after = f"ERROR: {e}"
-                
-            excel_data.append({
-                "query": query,
-                "gt_answer": gt_answer,
-                "sys_resp_before_opt": resp_before,
-                "sys_resp_after_opt": resp_after,
-                "is_correct_before_opt": "", # 导出后留给人工打分
-                "is_correct_after_opt": ""   # 导出后留给人工打分
-            })
-            
-        # 导出为 Excel
-        df = pd.DataFrame(excel_data)
-        out_path = test_path.replace(".jsonl", "_results.xlsx")
-        df.to_excel(out_path, index=False)
-        print(f"✅ 评测完成！结果已保存至 Excel 文件: {out_path}")
-        print("💡 请打开 Excel 文件，对比生成结果，并人工填写 is_correct 列 (1为正确，0为错误)。")
-
-    else:
-        print("Usage:")
-        print("  python rag_pipeline.py ask '你的问题'      # single query")
-        print("  python rag_pipeline.py eval test.jsonl     # batch evaluation")
-
-    rag.close()
+    main()

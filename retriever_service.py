@@ -16,7 +16,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 import uvicorn
 
-from retrieval import load_index, Hit, _selected as EMBED_MODEL_NAME
+from retrieval1 import load_index, Hit, _selected as EMBED_MODEL_NAME
 
 # ── Globals (loaded once at startup) ────────────────────────────
 app = FastAPI(title="ShanghaiTech RAG Retriever", version="1.0")
@@ -43,12 +43,15 @@ class HitResponse(BaseModel):
     title: str
     url: str
     score: float
+    category: str = ""
+    document_id: int = 0
 
     @staticmethod
     def from_hit(h: Hit) -> "HitResponse":
         return HitResponse(
             chunk_id=h.chunk_id, text=h.text,
             title=h.title, url=h.url, score=round(h.score, 4),
+            category=h.category, document_id=h.document_id,
         )
 
 

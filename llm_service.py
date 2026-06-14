@@ -62,14 +62,16 @@ is_qwen35 = "3.5" in MODEL.lower()       # Qwen3.5-9B: multimodal → language-m
 is_qwen3_8b = "qwen3-8b" in MODEL.lower()  # Qwen3-8B: dual thinking/non-thinking mode
 
 extra = []
-max_model_len = "4096"
+max_model_len = "32768"
 
 if is_qwen35:
     extra.append("--language-model-only")
 if is_qwen3_8b:
-    # qwen3_xml parses <think>...</think> blocks into reasoning_content in API response.
     extra += ["--reasoning-parser", "qwen3"]
-    max_model_len = "8192"
+
+# Tool calling support (all Qwen models use Hermes parser via vLLM)
+# Does NOT affect normal chat — only enables tools parameter parsing
+extra += ["--enable-auto-tool-choice", "--tool-call-parser", "hermes"]
 
 CMD = [
     sys.executable, "-m", "vllm.entrypoints.openai.api_server",

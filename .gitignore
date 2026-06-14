@@ -2,3 +2,5 @@ models/
 sist_data/
 __pycache__/
 **/__pycache__/
+knowledge_base/
+models/
